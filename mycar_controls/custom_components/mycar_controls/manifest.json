@@ -1,0 +1,12 @@
+{
+  "domain": "mycar_controls",
+  "name": "MyCar Controls",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/your-name/ha-mycar-controls",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/your-name/ha-mycar-controls/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
