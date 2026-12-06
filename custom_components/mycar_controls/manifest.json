@@ -1,0 +1,12 @@
+{
+  "domain": "mycar_controls",
+  "name": "MyCar Controls",
+  "codeowners": ["@mindless2"],
+  "config_flow": true,
+  "documentation": "https://github.com/mindless2/ha-mycar-controls",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/mindless2/ha-mycar-controls/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
