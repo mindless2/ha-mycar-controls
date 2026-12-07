@@ -75,8 +75,24 @@ class MyCarClient:
                                        auth=_basic("@apikey", self._api_key), json=json)
 
     async def get_vehicles(self) -> list[dict]:
-        data = await self._authed("GET", BASE_V13, f"{self.account_id}/Assets")
-        return data if isinstance(data, list) else []
+        """Return the account's vehicles; logs response shape (no values) to help debugging."""
+        items: list[dict] = []
+        for suffix in ("", "?NESTED=SharedWith"):
+            data = await self._authed("GET", BASE_V13, f"{self.account_id}/Assets{suffix}")
+            if isinstance(data, dict):
+                # Some responses wrap the list, e.g. {"Items": [...]}; take the first list value.
+                lists = [v for v in data.values() if isinstance(v, list)]
+                data = lists[0] if lists else [data]
+            items = [d for d in (data or []) if isinstance(d, dict)]
+            _LOGGER.warning(
+                "MyCar Assets%s: %d item(s); first item keys=%s; statuses=%s",
+                suffix, len(items),
+                sorted(items[0].keys())[:25] if items else None,
+                [d.get("status") for d in items],
+            )
+            if items:
+                break
+        return items
 
     async def get_status(self, device_id: int | str) -> dict:
         return await self._authed("GET", BASE_V11, f"{self.account_id}/DeviceStatus/{device_id}")
