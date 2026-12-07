@@ -34,12 +34,20 @@ class MyCarClient:
         self._password = password
         self.account_id: int | None = None
         self._api_key: str | None = None
+        self._hdr_variant = "default"   # default | noaccept | json
+        self._auth_mode = "apikey"      # apikey | password
 
     async def _request(self, method: str, url: str, *, auth: str, json: Any = None) -> Any:
         headers = {**API_KEY_HEADER, "Authorization": auth}
+        skip: tuple = ()
+        if self._hdr_variant == "noaccept":
+            skip = ("Accept",)
+            headers["User-Agent"] = "okhttp/4.12.0"
+        elif self._hdr_variant == "json":
+            headers["Accept"] = "application/json"
         try:
             async with self._session.request(
-                method, url, headers=headers, json=json,
+                method, url, headers=headers, json=json, skip_auto_headers=skip,
                 timeout=aiohttp.ClientTimeout(total=25),
             ) as resp:
                 if resp.status in (401, 403):
@@ -63,49 +71,54 @@ class MyCarClient:
         except (KeyError, TypeError, ValueError) as err:
             raise MyCarAuthError("Unexpected login response") from err
 
+    def _auth_header(self) -> str:
+        if self._auth_mode == "password":
+            return _basic(self._email, self._password)
+        return _basic("@apikey", self._api_key)
+
     async def _authed(self, method: str, base: str, path: str, json: Any = None) -> Any:
         if not self._api_key:
             await self.login()
         try:
-            return await self._request(method, f"{base}{path}",
-                                       auth=_basic("@apikey", self._api_key), json=json)
+            return await self._request(method, f"{base}{path}", auth=self._auth_header(), json=json)
         except MyCarAuthError:
             await self.login()  # key expired -> re-login once
-            return await self._request(method, f"{base}{path}",
-                                       auth=_basic("@apikey", self._api_key), json=json)
+            return await self._request(method, f"{base}{path}", auth=self._auth_header(), json=json)
+
+    @staticmethod
+    def _vehicles_from(data: Any) -> tuple[list[dict], bool]:
+        """Return (vehicles, is_api_docs_page)."""
+        if isinstance(data, dict):
+            if "endpoints" in data:
+                return [], True
+            lists = [v for v in data.values() if isinstance(v, list)]
+            data = lists[0] if lists else [data]
+        items = [d for d in (data or []) if isinstance(d, dict)]
+        return [d for d in items if "id" in d or "DeviceID" in d], False
 
     async def get_vehicles(self) -> list[dict]:
-        """Return the account's vehicles. Tries a few URL forms and logs response
-        shapes (keys only, no personal values) so mismatches are easy to debug."""
-        import json as _json
-
-        candidates = (
-            (BASE_V13, f"{self.account_id}/Assets"),
-            (BASE_V13, f"{self.account_id}/Assets/"),
-            (BASE_V11, f"{self.account_id}/Assets"),
-            (BASE_V13, f"{self.account_id}/Assets?NESTED=SharedWith"),
-        )
-        for base, path in candidates:
-            try:
-                data = await self._authed("GET", base, path)
-            except MyCarError as err:
-                _LOGGER.warning("MyCar %s%s failed: %s", base[-9:], path.split("/", 1)[1], err)
-                continue
-            raw = data
-            if isinstance(data, dict):
-                lists = [v for v in data.values() if isinstance(v, list)]
-                data = lists[0] if lists and "endpoints" not in data else [data]
-            items = [d for d in (data or []) if isinstance(d, dict)]
-            vehicles = [d for d in items if "id" in d or "DeviceID" in d]
-            _LOGGER.warning(
-                "MyCar GET %s%s -> %d item(s), %d vehicle(s); keys=%s",
-                base[-9:], path.split("/", 1)[1], len(items), len(vehicles),
-                sorted(items[0].keys())[:25] if items else None,
-            )
-            if vehicles:
-                return vehicles
-            if isinstance(raw, dict) and "endpoints" in raw:
-                _LOGGER.warning("MyCar API index: %s", _json.dumps(raw)[:2500])
+        """Find the account's vehicles. The server answers with its API documentation
+        page when it does not like a request, so try a few header/auth variants and log
+        compact summaries (shapes only, never values) to show which one works."""
+        if not self._api_key:
+            await self.login()
+        urls = ((BASE_V13, f"{self.account_id}/Assets"), (BASE_V11, f"{self.account_id}/Assets"))
+        for auth_mode in ("apikey", "password"):
+            for variant in ("default", "noaccept", "json"):
+                self._auth_mode, self._hdr_variant = auth_mode, variant
+                for base, path in urls:
+                    tag = f"{auth_mode}/{variant}/{base[-9:-7]}"
+                    try:
+                        data = await self._request("GET", f"{base}{path}", auth=self._auth_header())
+                    except MyCarError as err:
+                        _LOGGER.warning("MyCar try %s -> error %s", tag, err)
+                        continue
+                    vehicles, docs = self._vehicles_from(data)
+                    _LOGGER.warning("MyCar try %s -> %s, %d vehicle(s)", tag,
+                                    "API docs page" if docs else type(data).__name__, len(vehicles))
+                    if vehicles:
+                        return vehicles
+        self._auth_mode, self._hdr_variant = "apikey", "default"
         return []
 
     async def get_status(self, device_id: int | str) -> dict:
