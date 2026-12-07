@@ -75,24 +75,38 @@ class MyCarClient:
                                        auth=_basic("@apikey", self._api_key), json=json)
 
     async def get_vehicles(self) -> list[dict]:
-        """Return the account's vehicles; logs response shape (no values) to help debugging."""
-        items: list[dict] = []
-        for suffix in ("", "?NESTED=SharedWith"):
-            data = await self._authed("GET", BASE_V13, f"{self.account_id}/Assets{suffix}")
+        """Return the account's vehicles. Tries a few URL forms and logs response
+        shapes (keys only, no personal values) so mismatches are easy to debug."""
+        import json as _json
+
+        candidates = (
+            (BASE_V13, f"{self.account_id}/Assets"),
+            (BASE_V13, f"{self.account_id}/Assets/"),
+            (BASE_V11, f"{self.account_id}/Assets"),
+            (BASE_V13, f"{self.account_id}/Assets?NESTED=SharedWith"),
+        )
+        for base, path in candidates:
+            try:
+                data = await self._authed("GET", base, path)
+            except MyCarError as err:
+                _LOGGER.warning("MyCar %s%s failed: %s", base[-9:], path.split("/", 1)[1], err)
+                continue
+            raw = data
             if isinstance(data, dict):
-                # Some responses wrap the list, e.g. {"Items": [...]}; take the first list value.
                 lists = [v for v in data.values() if isinstance(v, list)]
-                data = lists[0] if lists else [data]
+                data = lists[0] if lists and "endpoints" not in data else [data]
             items = [d for d in (data or []) if isinstance(d, dict)]
+            vehicles = [d for d in items if "id" in d or "DeviceID" in d]
             _LOGGER.warning(
-                "MyCar Assets%s: %d item(s); first item keys=%s; statuses=%s",
-                suffix, len(items),
+                "MyCar GET %s%s -> %d item(s), %d vehicle(s); keys=%s",
+                base[-9:], path.split("/", 1)[1], len(items), len(vehicles),
                 sorted(items[0].keys())[:25] if items else None,
-                [d.get("status") for d in items],
             )
-            if items:
-                break
-        return items
+            if vehicles:
+                return vehicles
+            if isinstance(raw, dict) and "endpoints" in raw:
+                _LOGGER.warning("MyCar API index: %s", _json.dumps(raw)[:2500])
+        return []
 
     async def get_status(self, device_id: int | str) -> dict:
         return await self._authed("GET", BASE_V11, f"{self.account_id}/DeviceStatus/{device_id}")
