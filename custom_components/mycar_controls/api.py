@@ -97,9 +97,11 @@ class MyCarClient:
         return [d for d in items if "id" in d or "DeviceID" in d], False
 
     async def get_vehicles(self) -> list[dict]:
-        """Find the account's vehicles. The server answers with its API documentation
-        page when it does not like a request, so try a few header/auth variants and log
-        compact summaries (shapes only, never values) to show which one works."""
+        """Find the account's vehicles.
+
+        The server answers with its API documentation page when it dislikes a request,
+        so fall back through a few header/auth variants. The first (normal) one works
+        for most accounts; whichever succeeds is remembered for later calls."""
         if not self._api_key:
             await self.login()
         urls = ((BASE_V13, f"{self.account_id}/Assets"), (BASE_V11, f"{self.account_id}/Assets"))
@@ -107,18 +109,18 @@ class MyCarClient:
             for variant in ("default", "noaccept", "json"):
                 self._auth_mode, self._hdr_variant = auth_mode, variant
                 for base, path in urls:
-                    tag = f"{auth_mode}/{variant}/{base[-9:-7]}"
                     try:
                         data = await self._request("GET", f"{base}{path}", auth=self._auth_header())
                     except MyCarError as err:
-                        _LOGGER.warning("MyCar try %s -> error %s", tag, err)
+                        _LOGGER.debug("Assets %s/%s/%s failed: %s", auth_mode, variant, base[-9:-7], err)
                         continue
                     vehicles, docs = self._vehicles_from(data)
-                    _LOGGER.warning("MyCar try %s -> %s, %d vehicle(s)", tag,
-                                    "API docs page" if docs else type(data).__name__, len(vehicles))
+                    _LOGGER.debug("Assets %s/%s/%s -> %s, %d vehicle(s)", auth_mode, variant,
+                                  base[-9:-7], "docs page" if docs else type(data).__name__, len(vehicles))
                     if vehicles:
                         return vehicles
         self._auth_mode, self._hdr_variant = "apikey", "default"
+        _LOGGER.warning("MyCar: no vehicles found for this account")
         return []
 
     async def get_status(self, device_id: int | str) -> dict:
