@@ -1,6 +1,7 @@
 """MyCar Controls integration."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -41,6 +42,13 @@ class MyCarCoordinator(DataUpdateCoordinator):
     async def command(self, device_id: str, cmd: str):
         await self.client.run_command(device_id, cmd)
         await self.async_request_refresh()
+        # The cloud status lags the car by up to a minute, so re-check a few times.
+        self.hass.async_create_task(self._burst_refresh())
+
+    async def _burst_refresh(self):
+        for delay in (5, 10, 15, 30):
+            await asyncio.sleep(delay)
+            await self.async_refresh()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
